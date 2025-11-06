@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>TRAUMATOFONO</title>
+<style>
+body {
+  margin: 0;
+  overflow: hidden;
+  background: black;
+  touch-action: none;
+}
+#start {
+  background: #00FF00;
+  border: none;
+  width: 80px;
+  height: 80px;
+  cursor: pointer;
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  font-size: 24px;
+  color: black;
+  font-weight: bold;
+}
+.joystick {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  opacity: 0.85;
+  touch-action: none;
+}
+</style>
+</head>
+<body>
+<button id="start">▶</button>
+<script>
+const startButton=document.getElementById('start');
+let audioCtx,node,micStream;
+let freq1=1000,freq2=1000,rate1=10,rate2=10,lfoRate=1;
+let signalType1=0,signalType2=0,phaseShiftBase=0;
+let lfoShapes=['sine','triangle','square','noise'];
+let lfoShapeSet1=[],lfoShapeSet2=[];
+let phaseShifts1=[],phaseShifts2=[],lfoPhaseShifts1=[],lfoPhaseShifts2=[];
+let feedback;
+const stepSize=50;
+
+const joysticks=[
+  {param:'signalType1',color:'green'},
+  {param:'signalType2',color:'blue'},
+  {param:'freq1',color:'yellow'},
+  {param:'rate1',color:'red'},
+  {param:'lfoRate',color:'cyan'},
+  {param:'lfoShape',color:'violet'},
+  {param:'phaseShift',color:'orange'},
+  {param:'allRandom',color:'white'}
+];
+
+const margin=60;
+joysticks.forEach(j=>{
+  const div=document.createElement('div');
+  div.className='joystick';
+  div.style.backgroundColor=j.color;
+
+  const randX = margin + Math.random()*(window.innerWidth - 2*margin - 60);
+  const randY = margin + Math.random()*(window.innerHeight - 2*margin - 60);
+  div.style.left = randX + 'px';
+  div.style.top = randY + 'px';
+
+  document.body.appendChild(div);
+  j.el=div;j.lastStepX=-1;j.lastStepY=-1;j.dragging=false;
+
+  div.addEventListener('touchstart',e=>{
+    j.dragging=true;
+    moveJoystick(j,e.touches[0].clientX,e.touches[0].clientY);
+  });
+  div.addEventListener('touchmove',e=>{
+    if(j.dragging)
+      moveJoystick(j,e.touches[0].clientX,e.touches[0].clientY);
+    e.preventDefault();
+  });
+  div.addEventListener('touchend',()=>{j.dragging=false;});
+});
+
+function initAudio(){
+  audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  const bufferSize=4096;
+  node=audioCtx.createScriptProcessor(bufferSize,1,2);
+  feedback=new Float32Array(bufferSize);
+  navigator.mediaDevices.getUserMedia({audio:true}).then(stream=>{
+    micStream=audioCtx.createMediaStreamSource(stream);
+    micStream.connect(node);
+  }).catch(()=>{});
+  node.onaudioprocess=e=>{
+    const left=e.outputBuffer.getChannelData(0);
+    const right=e.outputBuffer.getChannelData(1);
+    for(let i=0;i<bufferSize;i++){
+      const lfoVal=(shape,x)=>{
+        if(shape==='sine')return Math.sin(x);
+        if(shape==='triangle')return 2*Math.abs(2*(x/(2*Math.PI)%1)-1)-1;
+        if(shape==='square')return Math.sign(Math.sin(x));
+        if(shape==='noise')return Math.random()*2-1;
+      };
+      const t=i/bufferSize*lfoRate*2*Math.PI;
+      let roundAmt1=lfoVal(lfoShapeSet1[0],t+lfoPhaseShifts1[0])*0.4+0.5;
+      let roundAmt2=lfoVal(lfoShapeSet2[0],t+lfoPhaseShifts2[0])*0.4+0.5;
+      const impulse1=(i%Math.floor(rate1))===0?1:0;
+      const saw1=Math.sin(2*Math.PI*i*freq1/bufferSize+phaseShifts1[0]);
+      const pulse1=((i*freq1/bufferSize+phaseShifts1[1]/(2*Math.PI))%1)>0.5?1:-1;
+      const tri1=2*Math.abs(2*((i*freq1/bufferSize+phaseShifts1[2]/(2*Math.PI))%1)-1)-1;
+      const noise1=Math.random()*2-1;
+      const signals1=[impulse1,saw1,pulse1,tri1,noise1];
+      let sig1=signals1[signalType1];
+      sig1=Math.round(sig1/roundAmt1)*roundAmt1;
+      const impulse2=(i%Math.floor(rate2))===0?1:0;
+      const saw2=Math.sin(2*Math.PI*i*freq2/bufferSize+phaseShifts2[0]);
+      const pulse2=((i*freq2/bufferSize+phaseShifts2[1]/(2*Math.PI))%1)>0.5?1:-1;
+      const tri2=2*Math.abs(2*((i*freq2/bufferSize+phaseShifts2[2]/(2*Math.PI))%1)-1)-1;
+      const noise2=Math.random()*2-1;
+      const signals2=[impulse2,saw2,pulse2,tri2,noise2];
+      let sig2=signals2[signalType2];
+      sig2=Math.round(sig2/roundAmt2)*roundAmt2;
+      let micSample=0;
+      let sig=sig1+sig2+0.4*(feedback[i]||0)+micSample;
+      sig=Math.max(-1,Math.min(1,sig));
+      sig=((sig+1)%2)-1;
+      left[i]=sig;right[i]=sig;feedback[i]=sig;
+    }
+  };
+  node.connect(audioCtx.destination);
+  resetPhaseAndLfoShapes();
+}
+function resetPhaseAndLfoShapes(){
+  phaseShifts1=Array.from({length:5},()=>Math.random()*phaseShiftBase);
+  phaseShifts2=Array.from({length:5},()=>Math.random()*phaseShiftBase);
+  lfoPhaseShifts1=Array.from({length:5},()=>Math.random()*phaseShiftBase);
+  lfoPhaseShifts2=Array.from({length:5},()=>Math.random()*phaseShiftBase);
+  lfoShapeSet1=Array.from({length:5},()=>lfoShapes[Math.floor(Math.random()*lfoShapes.length)]);
+  lfoShapeSet2=Array.from({length:5},()=>lfoShapes[Math.floor(Math.random()*lfoShapes.length)]);
+}
+function triggerRandomAll(){
+  freq1=20+Math.random()*19980;
+  freq2=20+Math.random()*19980;
+  rate1=1+Math.random()*199;
+  rate2=1+Math.random()*199;
+  lfoRate=1+Math.random()*9;
+  signalType1=Math.floor(Math.random()*5);
+  signalType2=Math.floor(Math.random()*5);
+  phaseShiftBase=Math.random()*20*Math.PI;
+  resetPhaseAndLfoShapes();
+}
+function moveJoystick(j,x,y){
+  const stepX=Math.floor(x/stepSize);
+  const stepY=Math.floor(y/stepSize);
+  if(stepX!==j.lastStepX||stepY!==j.lastStepY){
+    j.lastStepX=stepX;j.lastStepY=stepY;
+    j.el.style.left=(stepX*stepSize-30)+'px';
+    j.el.style.top=(stepY*stepSize-30)+'px';
+    switch(j.param){
+      case'signalType1':signalType1=Math.floor(Math.random()*5);break;
+      case'signalType2':signalType2=Math.floor(Math.random()*5);break;
+      case'freq1':freq1=20+Math.random()*19980;break;
+      case'rate1':rate1=1+Math.random()*199;break;
+      case'lfoRate':lfoRate=1+Math.random()*9;break;
+      case'lfoShape':resetPhaseAndLfoShapes();break;
+      case'phaseShift':
+        phaseShiftBase=(window.innerHeight-y)/window.innerHeight*20*Math.PI;
+        phaseShifts1=Array.from({length:5},()=>phaseShiftBase*(1+Math.random()*0.2));
+        phaseShifts2=Array.from({length:5},()=>phaseShiftBase*(1+Math.random()*0.2));
+        lfoPhaseShifts1=Array.from({length:5},()=>phaseShiftBase*(1+Math.random()*0.2));
+        lfoPhaseShifts2=Array.from({length:5},()=>phaseShiftBase*(1+Math.random()*0.2));
+        break;
+      case'allRandom':triggerRandomAll();break;
+    }
+  }
+}
+startButton.onclick=()=>{if(!audioCtx)initAudio();};
+</script>
+</body>
+</html>
